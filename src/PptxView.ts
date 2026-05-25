@@ -37,6 +37,7 @@ export class PptxView extends FileView {
   }
 
   async onLoadFile(file: TFile): Promise<void> {
+    console.log('[PPTX View] onLoadFile:', file.path);
     this.renderStatus('Converting presentation…');
 
     const adapter = this.app.vault.adapter;
@@ -46,7 +47,16 @@ export class PptxView extends FileView {
     }
 
     const pptxPath = `${adapter.getBasePath()}/${file.path}`;
+    console.log('[PPTX View] resolved absolute path:', pptxPath);
+
+    console.log('[PPTX View] calling convertPptxToPdf…');
     const result = await convertPptxToPdf(pptxPath);
+    console.log('[PPTX View] convertPptxToPdf result:', {
+      success: result.success,
+      pdfPath: result.pdfPath,
+      fromCache: result.fromCache,
+      error: result.error
+    });
 
     if (!result.success || !result.pdfPath) {
       this.renderError(result.error ?? 'Conversion failed.');
@@ -57,18 +67,21 @@ export class PptxView extends FileView {
     // user gets the same pdf.js-based UX (thumbnails, search, theming) as
     // any other PDF in the vault.
     try {
+      console.log('[PPTX View] attempting setViewState → pdf for:', result.pdfPath);
       await this.leaf.setViewState({
         type: 'pdf',
         state: { file: result.pdfPath }
       });
+      console.log('[PPTX View] setViewState → pdf succeeded');
       return;
     } catch (e) {
-      console.debug('[PPTX View] setViewState→pdf rejected, using iframe fallback:', e);
+      console.warn('[PPTX View] setViewState → pdf rejected, using iframe fallback:', e);
     }
 
     // Fallback: render the PDF via an <iframe> using Chromium's native PDF
     // viewer. Used when Obsidian's PDF view won't accept the out-of-vault
     // absolute path of our cache.
+    console.log('[PPTX View] rendering iframe fallback for:', result.pdfPath);
     this.renderIframe(result.pdfPath);
   }
 

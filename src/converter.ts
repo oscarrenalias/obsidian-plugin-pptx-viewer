@@ -23,7 +23,7 @@ const CACHE_DIR = path.join(os.tmpdir(), 'obsidian-pptx-cache');
 function initCacheDir(): void {
   if (!fs.existsSync(CACHE_DIR)) {
     fs.mkdirSync(CACHE_DIR, { recursive: true });
-    console.debug('[PPTX Converter] Created cache directory:', CACHE_DIR);
+    console.log('[PPTX Converter] Created cache directory:', CACHE_DIR);
   }
 }
 
@@ -87,7 +87,7 @@ function getCachedPdf(pptxPath: string, fileHash: string): string | null {
   const cachedPdfPath = path.join(CACHE_DIR, `${baseName}_${fileHash}.pdf`);
   
   if (fs.existsSync(cachedPdfPath)) {
-    console.debug('[PPTX Converter] Found cached PDF:', cachedPdfPath);
+    console.log('[PPTX Converter] Found cached PDF:', cachedPdfPath);
     return cachedPdfPath;
   }
   
@@ -122,7 +122,7 @@ export async function convertPptxToPdf(pptxPath: string): Promise<ConversionResu
     }
 
     // No cache, proceed with conversion
-    console.debug('[PPTX Converter] No cache found, converting...');
+    console.log('[PPTX Converter] No cache found, converting...');
     initCacheDir();
     
     const ext = path.extname(pptxPath);
@@ -166,7 +166,7 @@ async function resolveLibreOffice(): Promise<string | null> {
 
     try {
       await execAsync(`"${candidate}" --version`, { windowsHide: true, timeout: 10000 });
-      console.debug(`[PPTX Converter] Found LibreOffice at: ${candidate}`);
+      console.log(`[PPTX Converter] Found LibreOffice at: ${candidate}`);
       resolvedLoPath = candidate;
       return candidate;
     } catch {
@@ -198,19 +198,19 @@ async function tryLibreOfficeConversion(
   // Method 1: print-to-file (better handling of content that extends beyond
   // slide boundaries; LibreOffice 25.8+ syntax).
   try {
-    console.debug('[PPTX Converter] Trying print-to-file method...');
+    console.log('[PPTX Converter] Trying print-to-file method...');
     const printCommand = `"${loPath}" --headless --print-to-file --outdir "${cacheDir}" "${pptxPath}"`;
     const { stderr: printStderr } = await execAsync(printCommand, { windowsHide: true, timeout: 90000 });
 
     const printOutputPath = path.join(cacheDir, `${baseName}.pdf`);
     if (fs.existsSync(printOutputPath)) {
       fs.renameSync(printOutputPath, outputPdfPath);
-      console.debug('[PPTX Converter] Print-to-file conversion successful');
+      console.log('[PPTX Converter] Print-to-file conversion successful');
       return { success: true, pdfPath: outputPdfPath, fromCache: false };
     }
-    console.debug('[PPTX Converter] Print-to-file produced no output; stderr:', printStderr || '(empty)');
+    console.log('[PPTX Converter] Print-to-file produced no output; stderr:', printStderr || '(empty)');
   } catch (e) {
-    console.debug('[PPTX Converter] Print-to-file threw:', describeExecError(e));
+    console.log('[PPTX Converter] Print-to-file threw:', describeExecError(e));
   }
 
   // Method 2: convert-to with quality-preserving filter options.
@@ -228,7 +228,7 @@ async function tryLibreOfficeConversion(
     'SelectPdfVersion=1'  // PDF 1.5 for compatibility
   ].join(':');
   const command = `"${loPath}" --headless --convert-to "pdf:impress_pdf_Export:${filterData}" --outdir "${cacheDir}" "${pptxPath}"`;
-  console.debug('[PPTX Converter] Trying convert-to method...');
+  console.log('[PPTX Converter] Trying convert-to method...');
 
   try {
     const { stderr } = await execAsync(command, { windowsHide: true, timeout: 90000 });
@@ -236,7 +236,7 @@ async function tryLibreOfficeConversion(
     const generatedPdf = path.join(cacheDir, `${baseName}.pdf`);
     if (fs.existsSync(generatedPdf)) {
       fs.renameSync(generatedPdf, outputPdfPath);
-      console.debug('[PPTX Converter] Conversion successful, cached at:', outputPdfPath);
+      console.log('[PPTX Converter] Conversion successful, cached at:', outputPdfPath);
       return { success: true, pdfPath: outputPdfPath, fromCache: false };
     }
 
@@ -308,7 +308,7 @@ export function cleanupOldCache(daysOld: number = 7): void {
     }
     
     if (deletedCount > 0) {
-      console.debug(`[PPTX Converter] Cleaned up ${deletedCount} old cached PDF(s)`);
+      console.log(`[PPTX Converter] Cleaned up ${deletedCount} old cached PDF(s)`);
     }
   } catch (e) {
     console.error('[PPTX Converter] Error cleaning cache:', e);
@@ -325,7 +325,7 @@ export function clearCache(): void {
       for (const file of files) {
         fs.unlinkSync(path.join(CACHE_DIR, file));
       }
-      console.debug('[PPTX Converter] Cache cleared');
+      console.log('[PPTX Converter] Cache cleared');
     }
   } catch (e) {
     console.error('[PPTX Converter] Error clearing cache:', e);
