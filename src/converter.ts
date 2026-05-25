@@ -38,6 +38,33 @@ function getFileHash(filePath: string): string {
 }
 
 /**
+ * Detect Microsoft Information Rights Management / Azure Information Protection.
+ * Such files are encrypted; LibreOffice cannot decrypt them. We surface a
+ * specific error so the user knows the file needs to be opened in Microsoft
+ * Office (signed in to the tenant that issued the rights) rather than chasing
+ * a generic "source file could not be loaded" message.
+ */
+function isRightsProtected(filePath: string): boolean {
+  try {
+    // Read first ~256KB — enough to catch the XrML license block which sits
+    // near the start of rights-protected Office files.
+    const buf = Buffer.alloc(256 * 1024);
+    const fd = fs.openSync(filePath, 'r');
+    try {
+      const bytesRead = fs.readSync(fd, buf, 0, buf.length, 0);
+      const chunk = buf.slice(0, bytesRead).toString('latin1');
+      return chunk.includes('Microsoft Rights Label') ||
+             chunk.includes('<XrML') ||
+             chunk.includes('EncryptedPackage');
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Get cached PDF path if it exists and is valid
  */
 function getCachedPdf(pptxPath: string, fileHash: string): string | null {
@@ -62,17 +89,26 @@ export async function convertPptxToPdf(pptxPath: string): Promise<ConversionResu
   try {
     // Calculate file hash for cache key
     const fileHash = getFileHash(pptxPath);
-    
+
     // Check if we have a cached version
     const cachedPdf = getCachedPdf(pptxPath, fileHash);
     if (cachedPdf) {
-      return { 
-        success: true, 
+      return {
+        success: true,
         pdfPath: cachedPdf,
-        fromCache: true 
+        fromCache: true
       };
     }
-    
+
+    if (isRightsProtected(pptxPath)) {
+      return {
+        success: false,
+        error: 'This file is rights-protected (Microsoft IRM / Azure Information Protection) ' +
+          'and cannot be converted automatically. Open it in Microsoft PowerPoint signed in to ' +
+          'the account that has access, or ask the sender for an unprotected copy.'
+      };
+    }
+
     // No cache, proceed with conversion
     console.debug('[PPTX Converter] No cache found, converting...');
     initCacheDir();
