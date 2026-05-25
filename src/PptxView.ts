@@ -5,9 +5,12 @@ import * as fs from 'fs';
 
 export const PPTX_VIEW_TYPE = 'pptx-view';
 
-// Use pdf.js's fake worker (runs on the main thread). Avoids a CDN dependency
-// and keeps the plugin functional offline. Real worker bundling is a later step.
-pdfjsLib.GlobalWorkerOptions.workerSrc = '';
+// `__PDF_WORKER_CODE__` is replaced at build time by esbuild's `define` with the
+// contents of pdfjs-dist's worker file. We wrap it in a Blob URL so pdf.js can
+// load it as a Worker without a CDN or sibling file.
+declare const __PDF_WORKER_CODE__: string;
+const pdfWorkerBlob = new Blob([__PDF_WORKER_CODE__], { type: 'application/javascript' });
+pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(pdfWorkerBlob);
 
 export class PptxView extends FileView {
   private currentSlide: number = 0;
