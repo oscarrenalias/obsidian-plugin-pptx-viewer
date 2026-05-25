@@ -186,24 +186,26 @@ export async function getSlideThumbnail(
     return { success: true, pngPath };
   }
 
+  const pdftoppmPath = await resolvePdftoppm();
+  if (!pdftoppmPath) {
+    return {
+      success: false,
+      error: 'pdftoppm not found. Install poppler-utils to enable thumbnails ' +
+        '(macOS: brew install poppler).'
+    };
+  }
+
   // pdftoppm writes <prefix>-<N>.png (zero-padded width depends on total page
   // count). Use a unique prefix in CACHE_DIR, then rename whatever it produced
   // to our canonical filename.
   const tmpPrefix = path.join(CACHE_DIR, `${pdfName}_thumb_${Date.now()}`);
-  const command = `pdftoppm -png -r 100 -f ${slideNum} -l ${slideNum} "${pdfResult.pdfPath}" "${tmpPrefix}"`;
+  const command = `"${pdftoppmPath}" -png -r 100 -f ${slideNum} -l ${slideNum} "${pdfResult.pdfPath}" "${tmpPrefix}"`;
   console.log('[PPTX Converter] Generating thumbnail:', command);
 
   try {
     await execAsync(command, { windowsHide: true, timeout: 30000 });
   } catch (e) {
     const reason = describeExecError(e);
-    if (reason.includes('command not found') || reason.includes('ENOENT')) {
-      return {
-        success: false,
-        error: 'pdftoppm not found. Install poppler-utils to enable thumbnails ' +
-          '(macOS: brew install poppler).'
-      };
-    }
     return { success: false, error: `pdftoppm failed: ${reason}` };
   }
 
@@ -243,6 +245,39 @@ async function resolveLibreOffice(): Promise<string | null> {
   }
 
   resolvedLoPath = null;
+  return null;
+}
+
+// Module-level cache for the discovered pdftoppm path. macOS GUI apps don't
+// inherit the user's shell PATH, so bare "pdftoppm" misses Homebrew installs.
+// We probe absolute paths first.
+let resolvedPdftoppmPath: string | null | undefined = undefined;
+
+async function resolvePdftoppm(): Promise<string | null> {
+  if (resolvedPdftoppmPath !== undefined) return resolvedPdftoppmPath;
+
+  const candidates = process.platform === 'win32'
+    ? ['pdftoppm.exe', 'pdftoppm']
+    : [
+        '/opt/homebrew/bin/pdftoppm',  // Apple Silicon Homebrew
+        '/usr/local/bin/pdftoppm',     // Intel Homebrew / common Linux
+        '/usr/bin/pdftoppm',           // distro-packaged Linux
+        'pdftoppm'                     // bare PATH fallback
+      ];
+
+  for (const candidate of candidates) {
+    if (path.isAbsolute(candidate) && !fs.existsSync(candidate)) continue;
+    try {
+      await execAsync(`"${candidate}" -v`, { windowsHide: true, timeout: 5000 });
+      console.log(`[PPTX Converter] Found pdftoppm at: ${candidate}`);
+      resolvedPdftoppmPath = candidate;
+      return candidate;
+    } catch {
+      // Try the next candidate quietly.
+    }
+  }
+
+  resolvedPdftoppmPath = null;
   return null;
 }
 
