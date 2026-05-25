@@ -157,8 +157,15 @@ async function renderLiveCard(
     const blob = new Blob([pdfBytes], { type: 'application/pdf' });
     const blobUrl = URL.createObjectURL(blob);
 
+    // Chromium PDF viewer URL params:
+    //   pagemode=none, navpanes=0 — hide the left thumbnails sidebar
+    //   view=Fit                  — scale page to fit the iframe area
+    //   page=N                    — open at slide N (1-indexed)
+    const fragments: string[] = ['pagemode=none', 'navpanes=0', 'view=Fit'];
+    if (slideNum !== null) fragments.unshift(`page=${slideNum}`);
+
     const iframe = host.createEl('iframe', { cls: 'pptx-embed-live-iframe' });
-    iframe.src = slideNum !== null ? `${blobUrl}#page=${slideNum}` : blobUrl;
+    iframe.src = `${blobUrl}#${fragments.join('&')}`;
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     renderErrorCard(host, file, slideNum, `Failed to load PDF: ${msg}`);
