@@ -81,19 +81,18 @@ export async function convertPptxToPdf(pptxPath: string): Promise<ConversionResu
     const baseName = path.basename(pptxPath, ext);
     const outputPdfPath = path.join(CACHE_DIR, `${baseName}_${fileHash}.pdf`);
     
-    // Try LibreOffice conversion (desktop)
-    const libreOfficeResult = await tryLibreOfficeConversion(pptxPath, CACHE_DIR, baseName, outputPdfPath, fileHash);
-    if (libreOfficeResult.success) {
-      return libreOfficeResult;
+    const loPath = await resolveLibreOffice();
+    if (!loPath) {
+      return {
+        success: false,
+        error: 'LibreOffice not found. Install it to enable PowerPoint conversion:\n' +
+          '  macOS:   brew install --cask libreoffice\n' +
+          '  Linux:   sudo apt install libreoffice\n' +
+          '  Windows: https://www.libreoffice.org/'
+      };
     }
 
-    return {
-      success: false,
-      error: 'LibreOffice not found. Install it to enable PowerPoint conversion:\n' +
-        '  macOS:   brew install --cask libreoffice\n' +
-        '  Linux:   sudo apt install libreoffice\n' +
-        '  Windows: https://www.libreoffice.org/'
-    };
+    return await tryLibreOfficeConversion(loPath, pptxPath, CACHE_DIR, baseName, outputPdfPath);
   } catch (error: unknown) {
     const errorMessage = error instanceof Error ? error.message : 'Unknown error';
     console.error('[PPTX Converter] Error during conversion:', error);
@@ -104,117 +103,119 @@ export async function convertPptxToPdf(pptxPath: string): Promise<ConversionResu
   }
 }
 
+// Module-level cache for the discovered LibreOffice path.
+// undefined = not yet probed; null = probed and confirmed unavailable.
+let resolvedLoPath: string | null | undefined = undefined;
+
+async function resolveLibreOffice(): Promise<string | null> {
+  if (resolvedLoPath !== undefined) return resolvedLoPath;
+
+  for (const candidate of getLibreOfficePaths()) {
+    // Skip absolute paths that don't exist on disk so we don't generate
+    // noisy "Failed with ..." errors for paths that obviously aren't there.
+    // Bare names (e.g. "soffice") are resolved via the shell's PATH.
+    if (path.isAbsolute(candidate) && !fs.existsSync(candidate)) continue;
+
+    try {
+      await execAsync(`"${candidate}" --version`, { windowsHide: true, timeout: 10000 });
+      console.debug(`[PPTX Converter] Found LibreOffice at: ${candidate}`);
+      resolvedLoPath = candidate;
+      return candidate;
+    } catch {
+      // PATH-resolved name didn't resolve; try the next candidate quietly.
+    }
+  }
+
+  resolvedLoPath = null;
+  return null;
+}
+
+function describeExecError(e: unknown): string {
+  if (typeof e === 'object' && e !== null) {
+    const err = e as { stderr?: string; stdout?: string; message?: string };
+    const stderr = (err.stderr || '').trim();
+    if (stderr) return stderr;
+    if (err.message) return err.message;
+  }
+  return String(e);
+}
+
 async function tryLibreOfficeConversion(
+  loPath: string,
   pptxPath: string,
   cacheDir: string,
   baseName: string,
-  outputPdfPath: string,
-  fileHash: string
+  outputPdfPath: string
 ): Promise<ConversionResult> {
-  const libreOfficePaths = getLibreOfficePaths();
-  
-  for (const loPath of libreOfficePaths) {
-    try {
-      // Test if LibreOffice is available (silent on Windows)
-      await execAsync(`"${loPath}" --version`, { 
-        windowsHide: true 
-      });
-      
-      console.debug(`[PPTX Converter] Using LibreOffice at: ${loPath}`);
-      
-      // Method 1: Try print-to-file first (better overflow handling)
-      // This method uses the print subsystem which can better handle content
-      // that extends beyond slide boundaries
-      // Note: LibreOffice 25.8+ uses --print-to-file --outdir syntax
-      
-      try {
-        console.debug('[PPTX Converter] Trying print-to-file method (better overflow handling)...');
-        // Correct syntax: --print-to-file --outdir {dir} {file}
-        // Output will be named same as input but with .pdf extension
-        const printCommand = `"${loPath}" --headless --print-to-file --outdir "${cacheDir}" "${pptxPath}"`;
-        await execAsync(printCommand, { 
-          windowsHide: true,
-          timeout: 90000
-        });
-        
-        // LibreOffice names the output file same as input but with .pdf
-        const printOutputPath = path.join(cacheDir, `${baseName}.pdf`);
-        
-        if (fs.existsSync(printOutputPath)) {
-          fs.renameSync(printOutputPath, outputPdfPath);
-          console.debug('[PPTX Converter] Print-to-file conversion successful');
-          return { 
-            success: true, 
-            pdfPath: outputPdfPath,
-            fromCache: false 
-          };
-        }
-      } catch {
-        console.debug('[PPTX Converter] Print method failed, trying convert method...');
-      }
-      
-      // Method 2: Fall back to convert-to with maximum quality settings
-      // Using impress_pdf_Export filter with options to preserve content:
-      // - ExportNotesPages=false: Don't export notes
-      // - Quality=100: Maximum quality
-      // - ReduceImageResolution=false: Keep full image resolution
-      // - MaxImageResolution=600: High DPI for sharp images
-      // - EmbedStandardFonts=true: Embed all fonts to prevent reflow
-      // - UseLosslessCompression=true: No data loss
-      // - IsSkipEmptyPages=false: Keep all pages
-      // - ExportBookmarks=true: Preserve structure
-      // - OpenBookmarkLevels=-1: All bookmarks expanded
-      const filterData = [
-        'ExportNotesPages=false',
-        'Quality=100',
-        'ReduceImageResolution=false',
-        'MaxImageResolution=600',
-        'EmbedStandardFonts=true',
-        'UseLosslessCompression=true',
-        'IsSkipEmptyPages=false',
-        'ExportBookmarks=true',
-        'OpenBookmarkLevels=-1',
-        'ExportFormFields=true',
-        'SelectPdfVersion=1'  // PDF 1.5 for better compatibility
-      ].join(':');
-      
-      const command = `"${loPath}" --headless --convert-to "pdf:impress_pdf_Export:${filterData}" --outdir "${cacheDir}" "${pptxPath}"`;
+  // Method 1: print-to-file (better handling of content that extends beyond
+  // slide boundaries; LibreOffice 25.8+ syntax).
+  try {
+    console.debug('[PPTX Converter] Trying print-to-file method...');
+    const printCommand = `"${loPath}" --headless --print-to-file --outdir "${cacheDir}" "${pptxPath}"`;
+    const { stderr: printStderr } = await execAsync(printCommand, { windowsHide: true, timeout: 90000 });
 
-      console.debug('[PPTX Converter] Converting with enhanced PDF export settings...');
-      await execAsync(command, { 
-        windowsHide: true,
-        timeout: 90000  // 90 second timeout for large presentations
-      });
-      
-      // LibreOffice generates PDF with original basename
-      const generatedPdf = path.join(cacheDir, `${baseName}.pdf`);
-      
-      if (fs.existsSync(generatedPdf)) {
-        // Rename to include hash for caching
-        fs.renameSync(generatedPdf, outputPdfPath);
-        console.debug('[PPTX Converter] Conversion successful, cached at:', outputPdfPath);
-        return {
-          success: true,
-          pdfPath: outputPdfPath,
-          fromCache: false
-        };
-      }
-    } catch (e) {
-      console.error(`[PPTX Converter] Failed with ${loPath}:`, e instanceof Error ? e.message : String(e));
-      continue;
+    const printOutputPath = path.join(cacheDir, `${baseName}.pdf`);
+    if (fs.existsSync(printOutputPath)) {
+      fs.renameSync(printOutputPath, outputPdfPath);
+      console.debug('[PPTX Converter] Print-to-file conversion successful');
+      return { success: true, pdfPath: outputPdfPath, fromCache: false };
     }
+    console.debug('[PPTX Converter] Print-to-file produced no output; stderr:', printStderr || '(empty)');
+  } catch (e) {
+    console.debug('[PPTX Converter] Print-to-file threw:', describeExecError(e));
   }
-  
-  return { success: false };
+
+  // Method 2: convert-to with quality-preserving filter options.
+  const filterData = [
+    'ExportNotesPages=false',
+    'Quality=100',
+    'ReduceImageResolution=false',
+    'MaxImageResolution=600',
+    'EmbedStandardFonts=true',
+    'UseLosslessCompression=true',
+    'IsSkipEmptyPages=false',
+    'ExportBookmarks=true',
+    'OpenBookmarkLevels=-1',
+    'ExportFormFields=true',
+    'SelectPdfVersion=1'  // PDF 1.5 for compatibility
+  ].join(':');
+  const command = `"${loPath}" --headless --convert-to "pdf:impress_pdf_Export:${filterData}" --outdir "${cacheDir}" "${pptxPath}"`;
+  console.debug('[PPTX Converter] Trying convert-to method...');
+
+  try {
+    const { stderr } = await execAsync(command, { windowsHide: true, timeout: 90000 });
+
+    const generatedPdf = path.join(cacheDir, `${baseName}.pdf`);
+    if (fs.existsSync(generatedPdf)) {
+      fs.renameSync(generatedPdf, outputPdfPath);
+      console.debug('[PPTX Converter] Conversion successful, cached at:', outputPdfPath);
+      return { success: true, pdfPath: outputPdfPath, fromCache: false };
+    }
+
+    const reason = (stderr || '').trim() || '(no stderr)';
+    console.error('[PPTX Converter] convert-to produced no PDF. stderr:', reason);
+    return {
+      success: false,
+      error: `LibreOffice ran but produced no PDF output.\n\nsoffice stderr:\n${reason}`
+    };
+  } catch (e) {
+    const reason = describeExecError(e);
+    console.error('[PPTX Converter] convert-to failed:', reason);
+    return {
+      success: false,
+      error: `LibreOffice failed to convert this file.\n\n${reason}`
+    };
+  }
 }
 
 function getLibreOfficePaths(): string[] {
   const platform = process.platform;
-  
+
   if (platform === 'darwin') {
     return [
       '/Applications/LibreOffice.app/Contents/MacOS/soffice',
-      '/usr/local/bin/soffice',
+      '/opt/homebrew/bin/soffice',  // Apple Silicon Homebrew
+      '/usr/local/bin/soffice',     // Intel Homebrew
       'soffice'
     ];
   } else if (platform === 'win32') {
