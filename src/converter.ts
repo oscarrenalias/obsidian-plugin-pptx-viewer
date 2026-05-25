@@ -151,6 +151,74 @@ export async function convertPptxToPdf(pptxPath: string): Promise<ConversionResu
   }
 }
 
+export interface ThumbnailResult {
+  success: boolean;
+  pngPath?: string;
+  error?: string;
+}
+
+/**
+ * Render a single slide of the .pptx as a PNG thumbnail. Reuses the existing
+ * PDF conversion + cache; the PNG sits next to the cached PDF and shares its
+ * content-hash key, so source edits invalidate both atomically.
+ *
+ * Requires pdftoppm (poppler-utils): `brew install poppler` on macOS.
+ */
+export async function getSlideThumbnail(
+  pptxPath: string,
+  slideNum: number
+): Promise<ThumbnailResult> {
+  if (!Number.isInteger(slideNum) || slideNum < 1) {
+    return { success: false, error: `Invalid slide number: ${slideNum}` };
+  }
+
+  const pdfResult = await convertPptxToPdf(pptxPath);
+  if (!pdfResult.success || !pdfResult.pdfPath) {
+    return { success: false, error: pdfResult.error ?? 'PDF conversion failed.' };
+  }
+
+  // Cache key mirrors the PDF cache key (same basename + hash) so we
+  // invalidate the PNG whenever the PDF is invalidated.
+  const pdfName = path.basename(pdfResult.pdfPath, '.pdf');
+  const pngPath = path.join(CACHE_DIR, `${pdfName}_p${slideNum}.png`);
+
+  if (fs.existsSync(pngPath)) {
+    return { success: true, pngPath };
+  }
+
+  // pdftoppm writes <prefix>-<N>.png (zero-padded width depends on total page
+  // count). Use a unique prefix in CACHE_DIR, then rename whatever it produced
+  // to our canonical filename.
+  const tmpPrefix = path.join(CACHE_DIR, `${pdfName}_thumb_${Date.now()}`);
+  const command = `pdftoppm -png -r 100 -f ${slideNum} -l ${slideNum} "${pdfResult.pdfPath}" "${tmpPrefix}"`;
+  console.log('[PPTX Converter] Generating thumbnail:', command);
+
+  try {
+    await execAsync(command, { windowsHide: true, timeout: 30000 });
+  } catch (e) {
+    const reason = describeExecError(e);
+    if (reason.includes('command not found') || reason.includes('ENOENT')) {
+      return {
+        success: false,
+        error: 'pdftoppm not found. Install poppler-utils to enable thumbnails ' +
+          '(macOS: brew install poppler).'
+      };
+    }
+    return { success: false, error: `pdftoppm failed: ${reason}` };
+  }
+
+  // Find whichever filename pdftoppm actually wrote (zero-padding varies).
+  const dir = path.dirname(tmpPrefix);
+  const prefixName = path.basename(tmpPrefix);
+  const produced = fs.readdirSync(dir).find(f => f.startsWith(prefixName) && f.endsWith('.png'));
+  if (!produced) {
+    return { success: false, error: `pdftoppm produced no output for slide ${slideNum}.` };
+  }
+
+  fs.renameSync(path.join(dir, produced), pngPath);
+  return { success: true, pngPath };
+}
+
 // Module-level cache for the discovered LibreOffice path.
 // undefined = not yet probed; null = probed and confirmed unavailable.
 let resolvedLoPath: string | null | undefined = undefined;

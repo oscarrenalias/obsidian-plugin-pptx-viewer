@@ -14,8 +14,14 @@ export const PPTX_VIEW_TYPE = 'pptx-view';
  * Putting the cache inside the vault would pollute the file tree and sync the
  * multi-MB cached PDFs back to OneDrive/iCloud/etc., which we don't want.
  */
+interface PptxEphemeralState {
+  slide?: number;
+}
+
 export class PptxView extends FileView {
   private currentBlobUrl: string | null = null;
+  private iframeEl: HTMLIFrameElement | null = null;
+  private pendingSlide: number | null = null;
 
   constructor(leaf: WorkspaceLeaf) {
     super(leaf);
@@ -46,6 +52,7 @@ export class PptxView extends FileView {
   async onLoadFile(file: TFile): Promise<void> {
     console.log('[PPTX View] onLoadFile:', file.path);
     this.revokeBlobUrl();
+    this.iframeEl = null;
     this.renderStatus('Converting presentation…');
 
     const adapter = this.app.vault.adapter;
@@ -93,12 +100,37 @@ export class PptxView extends FileView {
       const blob = new Blob([pdfBytes], { type: 'application/pdf' });
       this.currentBlobUrl = URL.createObjectURL(blob);
 
-      const iframe = root.createEl('iframe', { cls: 'pptx-iframe' });
-      iframe.src = this.currentBlobUrl;
-      console.log('[PPTX View] rendered PDF via Blob URL');
+      this.iframeEl = root.createEl('iframe', { cls: 'pptx-iframe' });
+      // Pre-apply a pending slide if the leaf was opened with one, so the
+      // PDF viewer goes straight to that page instead of flashing page 1.
+      const initialSlide = this.pendingSlide;
+      this.pendingSlide = null;
+      this.iframeEl.src = initialSlide
+        ? `${this.currentBlobUrl}#page=${initialSlide}`
+        : this.currentBlobUrl;
+      console.log('[PPTX View] rendered PDF via Blob URL', initialSlide ? `(slide ${initialSlide})` : '');
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       this.renderError(`Failed to load converted PDF: ${message}`);
+    }
+  }
+
+  /**
+   * Called by Obsidian after openLinkText / openFile with eState. Used here to
+   * jump to a specific slide when the leaf was opened from an `![[deck.pptx#slide=N]]`
+   * embed click.
+   */
+  setEphemeralState(state: PptxEphemeralState): void {
+    if (!state || typeof state.slide !== 'number' || state.slide < 1) return;
+
+    if (this.iframeEl && this.currentBlobUrl) {
+      // Iframe already rendered — update its src to navigate.
+      this.iframeEl.src = `${this.currentBlobUrl}#page=${state.slide}`;
+      console.log('[PPTX View] setEphemeralState → navigate to slide', state.slide);
+    } else {
+      // Conversion still in flight; renderPdf will pick this up.
+      this.pendingSlide = state.slide;
+      console.log('[PPTX View] setEphemeralState → queued slide', state.slide);
     }
   }
 

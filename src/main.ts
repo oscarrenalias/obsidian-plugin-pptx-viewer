@@ -1,12 +1,13 @@
 import { Plugin, Notice } from 'obsidian';
 import { PptxView, PPTX_VIEW_TYPE } from './PptxView';
 import { cleanupOldCache, clearCache, getCacheStats } from './converter';
+import { pptxEmbedPostProcessor } from './embed';
 
 export default class PowerPointPlugin extends Plugin {
   onload() {
     console.debug('[PPTX Plugin] Loading PowerPoint Viewer plugin');
 
-    // Clean up old cached PDFs (older than 7 days)
+    // Clean up old cached PDFs / thumbnails (older than 7 days)
     cleanupOldCache(7);
 
     this.registerView(
@@ -19,6 +20,9 @@ export default class PowerPointPlugin extends Plugin {
 
     console.debug('[PPTX Plugin] Registering .pptx and .ppt extensions');
     this.registerExtensions(['pptx', 'ppt'], PPTX_VIEW_TYPE);
+
+    // Render `![[deck.pptx]]` / `![[deck.pptx#slide=N]]` embeds in reading mode.
+    this.registerMarkdownPostProcessor(pptxEmbedPostProcessor(this.app));
 
     this.addCommand({
       id: 'open-pptx-file',
