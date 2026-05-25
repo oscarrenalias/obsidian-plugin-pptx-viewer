@@ -24,10 +24,8 @@
     "typescript": "5.3.3"
   },
   "dependencies": {
-    "adm-zip": "^0.5.16",
     "eslint": "^9.39.2",
     "eslint-plugin-obsidianmd": "^0.1.9",
-    "office-viewer": "^0.3.14",
     "pdfjs-dist": "^5.4.530"
   }
 }

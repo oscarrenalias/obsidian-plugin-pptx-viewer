@@ -162,10 +162,7 @@ obsidian-powerpoint/
 ### Components
 
 - **`main.ts`**: Registers the custom view and file extension handlers (`.pptx`, `.ppt`)
-- **`converter.ts`**: Handles PowerPoint to PDF conversion:
-  - Tries LibreOffice conversion (desktop)
-  - Provides helpful error messages for mobile
-  - Cleans up temporary PDF files
+- **`converter.ts`**: Handles PowerPoint to PDF conversion via LibreOffice headless, with content-hash caching in the OS temp directory.
 - **`PptxView.ts`**: Implements the slide viewer with:
   - PDF.js rendering on canvas elements
   - Thumbnail sidebar with slide previews
@@ -176,7 +173,7 @@ obsidian-powerpoint/
 
 ## Future Enhancements
 
-- Mobile/Android support with web-based conversion
+- Inline embed of `.pptx` files in markdown notes (`![[deck.pptx]]`)
 - Slide annotations and highlights
 - Export slides as images
 - Text extraction from slides
@@ -224,13 +221,26 @@ obsidian-powerpoint/
 
 ### Build fails
 
-- Ensure dependencies are installed: `bun install`
-- Check Node.js/Bun version compatibility
+- Ensure dependencies are installed: `npm install`
+- Check Node.js version compatibility
 - Clear `node_modules` and reinstall
 
-### Mobile/Android Support
+## Local Development
 
-Currently, the plugin requires LibreOffice for conversion, which is only available on desktop platforms. Mobile support is planned for future releases using web-based conversion services.
+```bash
+npm install
+npm run build      # one-off production build → main.js at repo root
+# or
+npm run dev        # esbuild watch mode for iterative work
+```
+
+Install into a vault for testing by symlinking this folder into the vault's plugin directory:
+
+```bash
+ln -s "$(pwd)" "/path/to/your/vault/.obsidian/plugins/powerpoint-viewer"
+```
+
+Then enable **PowerPoint Viewer** under *Settings → Community plugins*.
 
 ## License
 

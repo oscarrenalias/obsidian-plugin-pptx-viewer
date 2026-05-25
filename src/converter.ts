@@ -10,7 +10,6 @@ const execAsync = promisify(exec);
 export interface ConversionResult {
   success: boolean;
   pdfPath?: string;
-  iframeUrl?: string;
   error?: string;
   fromCache?: boolean;
 }
@@ -87,10 +86,14 @@ export async function convertPptxToPdf(pptxPath: string): Promise<ConversionResu
     if (libreOfficeResult.success) {
       return libreOfficeResult;
     }
-    
-    // Fallback to Office Online iframe (mobile)
-    console.debug('[PPTX Converter] LibreOffice not available, trying iframe...');
-    return tryIframeConversion(pptxPath);
+
+    return {
+      success: false,
+      error: 'LibreOffice not found. Install it to enable PowerPoint conversion:\n' +
+        '  macOS:   brew install --cask libreoffice\n' +
+        '  Linux:   sudo apt install libreoffice\n' +
+        '  Windows: https://www.libreoffice.org/'
+    };
   } catch (error: unknown) {
     const errorMessage = error instanceof Error ? error.message : 'Unknown error';
     console.error('[PPTX Converter] Error during conversion:', error);
@@ -205,16 +208,6 @@ async function tryLibreOfficeConversion(
   return { success: false };
 }
 
-function tryIframeConversion(pptxPath: string): ConversionResult {
-  // Office Online iframe requires a publicly accessible URL
-  // For local files, we'd need to serve them via HTTP
-  // For now, return error explaining the limitation
-  return {
-    success: false,
-    error: `LibreOffice not found.\n\nDesktop: Install LibreOffice for offline conversion:\n  brew install --cask libreoffice\n\nMobile/Android: Local file viewing not supported yet.\n\nTo view PPTX files on mobile, you can:\n1. Open the file directly in a PPTX viewer app\n2. Upload to a cloud service and view online\n\nWe're working on mobile support!`
-  };
-}
-
 function getLibreOfficePaths(): string[] {
   const platform = process.platform;
   
@@ -315,14 +308,4 @@ export function getCacheStats(): { count: number; totalSize: number; path: strin
   } catch {
     return { count: 0, totalSize: 0, path: CACHE_DIR };
   }
-}
-
-/**
- * Legacy cleanup function - now just cleans old cache
- * @deprecated Use cleanupOldCache instead
- */
-export function cleanupPdf(pdfPath: string): void {
-  // Don't delete cached PDFs anymore - they're managed by cleanupOldCache
-  // This function is kept for backward compatibility
-  console.debug('[PPTX Converter] PDF cleanup is now handled by cache management');
 }

@@ -1,12 +1,13 @@
-import { FileView, WorkspaceLeaf, TFile } from 'obsidian';
+import { FileView, FileSystemAdapter, WorkspaceLeaf, TFile } from 'obsidian';
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { convertPptxToPdf, cleanupOldCache } from './converter';
+import { convertPptxToPdf } from './converter';
 import * as fs from 'fs';
 
 export const PPTX_VIEW_TYPE = 'pptx-view';
 
-const pdfjsVersion = pdfjsLib.version;
-pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${pdfjsVersion}/legacy/build/pdf.worker.min.mjs`;
+// Use pdf.js's fake worker (runs on the main thread). Avoids a CDN dependency
+// and keeps the plugin functional offline. Real worker bundling is a later step.
+pdfjsLib.GlobalWorkerOptions.workerSrc = '';
 
 export class PptxView extends FileView {
   private currentSlide: number = 0;
@@ -158,9 +159,11 @@ export class PptxView extends FileView {
     this.contentContainer.createDiv({ cls: 'pptx-loading', text: 'Loading presentation...' });
 
     try {
-      // Get the absolute path of the PPTX file
-      const vaultPath = (this.app.vault.adapter as unknown as { basePath: string }).basePath;
-      const pptxPath = `${vaultPath}/${file.path}`;
+      const adapter = this.app.vault.adapter;
+      if (!(adapter instanceof FileSystemAdapter)) {
+        throw new Error('PowerPoint viewer requires desktop Obsidian (filesystem access).');
+      }
+      const pptxPath = `${adapter.getBasePath()}/${file.path}`;
 
       // Convert PPTX to PDF (with caching)
       const result = await convertPptxToPdf(pptxPath);
