@@ -112,6 +112,42 @@
   font-weight: 500;
 }
 
+/* Live embed: interactive PDF iframe instead of static thumbnail. */
+.pptx-embed-card-live {
+  max-width: 800px;
+  /* Hover state is unhelpful when the whole interior is an iframe — drop it. */
+}
+
+.pptx-embed-card-live.pptx-embed-clickable {
+  cursor: default;
+}
+
+.pptx-embed-card-live.pptx-embed-clickable:hover {
+  border-color: var(--background-modifier-border);
+  box-shadow: none;
+}
+
+.pptx-embed-live-iframe {
+  width: 100%;
+  height: 450px;
+  border: none;
+  display: block;
+  background-color: var(--background-secondary);
+}
+
+.pptx-embed-open-link {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: var(--text-accent);
+  text-decoration: none;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.pptx-embed-open-link:hover {
+  text-decoration: underline;
+}
+
 .pptx-embed-error {
   padding: 16px;
   color: var(--text-error);

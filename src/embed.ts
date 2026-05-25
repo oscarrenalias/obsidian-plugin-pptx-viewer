@@ -1,11 +1,25 @@
 import { App, FileSystemAdapter, MarkdownPostProcessorContext, TFile } from 'obsidian';
 import * as fs from 'fs';
-import { getSlideThumbnail } from './converter';
+import { convertPptxToPdf, getSlideThumbnail } from './converter';
+
+interface EmbedParams {
+  /** Render the interactive PDF viewer instead of a thumbnail. */
+  live: boolean;
+  /** Open at this slide number (1-indexed) if set. */
+  slide: number | null;
+}
 
 /**
  * Markdown post-processor entry point. Finds `![[*.pptx]]` / `![[*.ppt]]`
  * embeds in rendered markdown (reading mode) and replaces their content with
- * a clickable preview card.
+ * either a thumbnail preview card (default) or a live PDF iframe (`#live`).
+ *
+ * Subpath syntax (after `#`, joined with `&`):
+ *   - `slide=N` or `page=N` or bare `N` — open at slide N (1-indexed)
+ *   - `live` — render the interactive PDF viewer instead of a thumbnail
+ *
+ * Examples: `![[deck.pptx]]`, `![[deck.pptx#slide=3]]`,
+ *           `![[deck.pptx#live]]`, `![[deck.pptx#live&slide=3]]`.
  */
 export function pptxEmbedPostProcessor(app: App) {
   return (element: HTMLElement, context: MarkdownPostProcessorContext) => {
@@ -15,26 +29,38 @@ export function pptxEmbedPostProcessor(app: App) {
       const [linkPath, subpath = ''] = src.split('#', 2);
       if (!/\.(pptx|ppt)$/i.test(linkPath)) return;
 
-      const slideNum = parseSlideFromSubpath(subpath);
-      void renderEmbedCard(app, embed, linkPath, slideNum, context.sourcePath);
+      const params = parseEmbedSubpath(subpath);
+      void renderEmbedCard(app, embed, linkPath, params, context.sourcePath);
     });
   };
 }
 
-/** Parse `slide=N` (or bare `N`) out of an embed's `#fragment`. */
-function parseSlideFromSubpath(subpath: string): number | null {
-  if (!subpath) return null;
-  const match = subpath.match(/^(?:slide=|page=)?(\d+)$/i);
-  if (!match) return null;
-  const n = parseInt(match[1], 10);
-  return Number.isFinite(n) && n >= 1 ? n : null;
+function parseEmbedSubpath(subpath: string): EmbedParams {
+  const params: EmbedParams = { live: false, slide: null };
+  if (!subpath) return params;
+
+  for (const part of subpath.split('&')) {
+    const token = part.trim();
+    if (!token) continue;
+    if (token.toLowerCase() === 'live') {
+      params.live = true;
+      continue;
+    }
+    const match = token.match(/^(?:slide=|page=)?(\d+)$/i);
+    if (match) {
+      const n = parseInt(match[1], 10);
+      if (Number.isFinite(n) && n >= 1) params.slide = n;
+    }
+  }
+
+  return params;
 }
 
 async function renderEmbedCard(
   app: App,
   host: HTMLElement,
   linkPath: string,
-  slideNum: number | null,
+  params: EmbedParams,
   sourcePath: string
 ): Promise<void> {
   host.empty();
@@ -52,10 +78,26 @@ async function renderEmbedCard(
     return;
   }
 
+  const absolutePath = `${adapter.getBasePath()}/${file.path}`;
+
+  if (params.live) {
+    await renderLiveCard(app, host, file, absolutePath, params.slide, sourcePath);
+  } else {
+    await renderThumbnailCard(app, host, file, absolutePath, params.slide, sourcePath);
+  }
+}
+
+async function renderThumbnailCard(
+  app: App,
+  host: HTMLElement,
+  file: TFile,
+  absolutePath: string,
+  slideNum: number | null,
+  sourcePath: string
+): Promise<void> {
   const status = host.createDiv({ cls: 'pptx-embed-status', text: 'Generating thumbnail…' });
 
   const targetSlide = slideNum ?? 1;
-  const absolutePath = `${adapter.getBasePath()}/${file.path}`;
   const result = await getSlideThumbnail(absolutePath, targetSlide);
 
   status.remove();
@@ -85,13 +127,71 @@ async function renderEmbedCard(
     return;
   }
 
+  appendCaption(host, file, slideNum, /* withOpenLink */ false, app, sourcePath);
+  attachClickHandler(host, app, file, slideNum, sourcePath);
+}
+
+async function renderLiveCard(
+  app: App,
+  host: HTMLElement,
+  file: TFile,
+  absolutePath: string,
+  slideNum: number | null,
+  sourcePath: string
+): Promise<void> {
+  host.addClass('pptx-embed-card-live');
+  const status = host.createDiv({ cls: 'pptx-embed-status', text: 'Loading PDF…' });
+
+  const pdfResult = await convertPptxToPdf(absolutePath);
+
+  status.remove();
+
+  if (!pdfResult.success || !pdfResult.pdfPath) {
+    renderErrorCard(host, file, slideNum, pdfResult.error ?? 'PDF conversion failed.');
+    attachClickHandler(host, app, file, slideNum, sourcePath);
+    return;
+  }
+
+  try {
+    const pdfBytes = fs.readFileSync(pdfResult.pdfPath);
+    const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+    const blobUrl = URL.createObjectURL(blob);
+
+    const iframe = host.createEl('iframe', { cls: 'pptx-embed-live-iframe' });
+    iframe.src = slideNum !== null ? `${blobUrl}#page=${slideNum}` : blobUrl;
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    renderErrorCard(host, file, slideNum, `Failed to load PDF: ${msg}`);
+    attachClickHandler(host, app, file, slideNum, sourcePath);
+    return;
+  }
+
+  appendCaption(host, file, slideNum, /* withOpenLink */ true, app, sourcePath);
+  // No whole-card click handler for live embeds — the iframe captures clicks
+  // for PDF navigation. The "Open in tab" caption link is the way out.
+}
+
+function appendCaption(
+  host: HTMLElement,
+  file: TFile,
+  slideNum: number | null,
+  withOpenLink: boolean,
+  app: App,
+  sourcePath: string
+): void {
   const caption = host.createDiv({ cls: 'pptx-embed-caption' });
   caption.createSpan({ cls: 'pptx-embed-title', text: file.basename });
   if (slideNum !== null) {
     caption.createSpan({ cls: 'pptx-embed-slide-pill', text: `Slide ${slideNum}` });
   }
-
-  attachClickHandler(host, app, file, slideNum, sourcePath);
+  if (withOpenLink) {
+    const openLink = caption.createEl('a', { cls: 'pptx-embed-open-link', text: '↗ Open in tab' });
+    openLink.addEventListener('click', (evt) => {
+      evt.preventDefault();
+      evt.stopPropagation();
+      openInNewTab(app, file, slideNum);
+    });
+  }
 }
 
 function renderErrorCard(
@@ -119,14 +219,14 @@ function attachClickHandler(
   host.addEventListener('click', async (evt) => {
     evt.preventDefault();
     evt.stopPropagation();
-
-    // Always open in a new tab — preserves the current note. The slide
-    // number rides along as ephemeral state so PptxView can jump to it
-    // before the user sees slide 1 flash.
-    const leaf = app.workspace.getLeaf('tab');
-    const openOptions = slideNum !== null
-      ? { eState: { slide: slideNum }, active: true }
-      : { active: true };
-    await leaf.openFile(file, openOptions);
+    await openInNewTab(app, file, slideNum);
   });
+}
+
+async function openInNewTab(app: App, file: TFile, slideNum: number | null): Promise<void> {
+  const leaf = app.workspace.getLeaf('tab');
+  const openOptions = slideNum !== null
+    ? { eState: { slide: slideNum }, active: true }
+    : { active: true };
+  await leaf.openFile(file, openOptions);
 }
