@@ -38,24 +38,36 @@ function getFileHash(filePath: string): string {
 }
 
 /**
- * Detect Microsoft Information Rights Management / Azure Information Protection.
- * Such files are encrypted; LibreOffice cannot decrypt them. We surface a
- * specific error so the user knows the file needs to be opened in Microsoft
- * Office (signed in to the tenant that issued the rights) rather than chasing
- * a generic "source file could not be loaded" message.
+ * Detect encrypted Office files that LibreOffice cannot open. Covers:
+ *  - Microsoft IRM / Azure Information Protection (XrML license block, ASCII)
+ *  - Standard Office 2007+ encryption (CFB streams named EncryptedPackage,
+ *    EncryptionInfo, DataSpaces — stored as UTF-16LE inside the container)
+ * Both cases produce the same opaque "source file could not be loaded" error
+ * from soffice, so we intercept them and surface an actionable message.
  */
-function isRightsProtected(filePath: string): boolean {
+function isEncryptedOrRightsProtected(filePath: string): boolean {
   try {
-    // Read first ~256KB — enough to catch the XrML license block which sits
-    // near the start of rights-protected Office files.
+    // CFB stream directory and any XrML license block both live near the
+    // start of the file; 256 KB is plenty.
     const buf = Buffer.alloc(256 * 1024);
     const fd = fs.openSync(filePath, 'r');
     try {
       const bytesRead = fs.readSync(fd, buf, 0, buf.length, 0);
-      const chunk = buf.slice(0, bytesRead).toString('latin1');
-      return chunk.includes('Microsoft Rights Label') ||
-             chunk.includes('<XrML') ||
-             chunk.includes('EncryptedPackage');
+      const chunk = buf.slice(0, bytesRead);
+
+      // IRM / AIP markers — these live inside ASCII XML payloads.
+      const asciiMarkers = ['<XrML', 'Microsoft Rights Label'];
+      for (const m of asciiMarkers) {
+        if (chunk.indexOf(m, 0, 'utf8') !== -1) return true;
+      }
+
+      // Office-encryption CFB stream names — stored UTF-16LE.
+      const cfbMarkers = ['EncryptedPackage', 'EncryptionInfo', 'DataSpaces'];
+      for (const m of cfbMarkers) {
+        if (chunk.indexOf(m, 0, 'utf16le') !== -1) return true;
+      }
+
+      return false;
     } finally {
       fs.closeSync(fd);
     }
@@ -100,12 +112,12 @@ export async function convertPptxToPdf(pptxPath: string): Promise<ConversionResu
       };
     }
 
-    if (isRightsProtected(pptxPath)) {
+    if (isEncryptedOrRightsProtected(pptxPath)) {
       return {
         success: false,
-        error: 'This file is rights-protected (Microsoft IRM / Azure Information Protection) ' +
-          'and cannot be converted automatically. Open it in Microsoft PowerPoint signed in to ' +
-          'the account that has access, or ask the sender for an unprotected copy.'
+        error: 'This file is encrypted or rights-protected (password, certificate, or ' +
+          'Microsoft IRM / Azure Information Protection) and cannot be converted automatically. ' +
+          'Open it in Microsoft PowerPoint to view, or ask the sender for an unprotected copy.'
       };
     }
 
