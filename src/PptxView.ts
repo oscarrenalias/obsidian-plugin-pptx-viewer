@@ -1,15 +1,22 @@
 import { FileView, FileSystemAdapter, WorkspaceLeaf, TFile } from 'obsidian';
+import * as fs from 'fs';
 import { convertPptxToPdf } from './converter';
 
 export const PPTX_VIEW_TYPE = 'pptx-view';
 
 /**
- * Thin shim that converts a .pptx/.ppt to PDF on open and hands the result
- * off to Obsidian's built-in PDF viewer. No custom rendering — pdf.js, the
- * thumbnails sidebar, the toolbar, the keyboard handlers all live inside
- * Obsidian's PDF view now.
+ * Thin shim that converts a .pptx/.ppt to PDF on open and renders the result
+ * in an <iframe> via a Blob URL. The iframe is rendered by Chromium's native
+ * PDF viewer — we don't ship a PDF renderer ourselves.
+ *
+ * Why not hand off to Obsidian's built-in PDF view? It requires the PDF to be
+ * a vault file (TFile); our cache lives in the OS temp directory so it isn't.
+ * Putting the cache inside the vault would pollute the file tree and sync the
+ * multi-MB cached PDFs back to OneDrive/iCloud/etc., which we don't want.
  */
 export class PptxView extends FileView {
+  private currentBlobUrl: string | null = null;
+
   constructor(leaf: WorkspaceLeaf) {
     super(leaf);
   }
@@ -38,6 +45,7 @@ export class PptxView extends FileView {
 
   async onLoadFile(file: TFile): Promise<void> {
     console.log('[PPTX View] onLoadFile:', file.path);
+    this.revokeBlobUrl();
     this.renderStatus('Converting presentation…');
 
     const adapter = this.app.vault.adapter;
@@ -49,7 +57,6 @@ export class PptxView extends FileView {
     const pptxPath = `${adapter.getBasePath()}/${file.path}`;
     console.log('[PPTX View] resolved absolute path:', pptxPath);
 
-    console.log('[PPTX View] calling convertPptxToPdf…');
     const result = await convertPptxToPdf(pptxPath);
     console.log('[PPTX View] convertPptxToPdf result:', {
       success: result.success,
@@ -63,31 +70,43 @@ export class PptxView extends FileView {
       return;
     }
 
-    // Primary path: swap this leaf to Obsidian's built-in PDF view so the
-    // user gets the same pdf.js-based UX (thumbnails, search, theming) as
-    // any other PDF in the vault.
-    try {
-      console.log('[PPTX View] attempting setViewState → pdf for:', result.pdfPath);
-      await this.leaf.setViewState({
-        type: 'pdf',
-        state: { file: result.pdfPath }
-      });
-      console.log('[PPTX View] setViewState → pdf succeeded');
-      return;
-    } catch (e) {
-      console.warn('[PPTX View] setViewState → pdf rejected, using iframe fallback:', e);
-    }
-
-    // Fallback: render the PDF via an <iframe> using Chromium's native PDF
-    // viewer. Used when Obsidian's PDF view won't accept the out-of-vault
-    // absolute path of our cache.
-    console.log('[PPTX View] rendering iframe fallback for:', result.pdfPath);
-    this.renderIframe(result.pdfPath);
+    this.renderPdf(result.pdfPath);
   }
 
   async onUnloadFile(_file: TFile): Promise<void> {
+    this.revokeBlobUrl();
     const root = this.containerEl.children[1] as HTMLElement;
     root.empty();
+  }
+
+  async onClose(): Promise<void> {
+    this.revokeBlobUrl();
+  }
+
+  private renderPdf(pdfPath: string): void {
+    const root = this.containerEl.children[1] as HTMLElement;
+    root.empty();
+    root.addClass('pptx-iframe-container');
+
+    try {
+      const pdfBytes = fs.readFileSync(pdfPath);
+      const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+      this.currentBlobUrl = URL.createObjectURL(blob);
+
+      const iframe = root.createEl('iframe', { cls: 'pptx-iframe' });
+      iframe.src = this.currentBlobUrl;
+      console.log('[PPTX View] rendered PDF via Blob URL');
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.renderError(`Failed to load converted PDF: ${message}`);
+    }
+  }
+
+  private revokeBlobUrl(): void {
+    if (this.currentBlobUrl) {
+      URL.revokeObjectURL(this.currentBlobUrl);
+      this.currentBlobUrl = null;
+    }
   }
 
   private renderStatus(text: string): void {
@@ -100,13 +119,5 @@ export class PptxView extends FileView {
     const root = this.containerEl.children[1] as HTMLElement;
     root.empty();
     root.createDiv({ cls: 'pptx-error', text: message });
-  }
-
-  private renderIframe(pdfPath: string): void {
-    const root = this.containerEl.children[1] as HTMLElement;
-    root.empty();
-    root.addClass('pptx-iframe-container');
-    const iframe = root.createEl('iframe', { cls: 'pptx-iframe' });
-    iframe.src = `file://${encodeURI(pdfPath)}`;
   }
 }
