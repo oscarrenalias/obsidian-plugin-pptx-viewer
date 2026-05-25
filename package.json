@@ -25,7 +25,6 @@
   },
   "dependencies": {
     "eslint": "^9.39.2",
-    "eslint-plugin-obsidianmd": "^0.1.9",
-    "pdfjs-dist": "^5.4.530"
+    "eslint-plugin-obsidianmd": "^0.1.9"
   }
 }
