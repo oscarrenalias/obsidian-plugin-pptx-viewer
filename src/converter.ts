@@ -183,95 +183,6 @@ async function doConvertPptxToPdf(pptxPath: string): Promise<ConversionResult> {
   }
 }
 
-export interface ThumbnailResult {
-  success: boolean;
-  pngPath?: string;
-  error?: string;
-}
-
-// Per-(file, slide) thumbnail dedup. pdftoppm itself tolerates concurrent
-// calls (unlike soffice), but if a note has duplicate embeds we still want
-// to avoid spawning duplicate processes.
-const inFlightThumbnails = new Map<string, Promise<ThumbnailResult>>();
-
-/**
- * Render a single slide of the .pptx as a PNG thumbnail. Reuses the existing
- * PDF conversion + cache; the PNG sits next to the cached PDF and shares its
- * content-hash key, so source edits invalidate both atomically.
- *
- * Requires pdftoppm (poppler-utils): `brew install poppler` on macOS.
- */
-export function getSlideThumbnail(
-  pptxPath: string,
-  slideNum: number
-): Promise<ThumbnailResult> {
-  const key = `${pptxPath}|p${slideNum}`;
-  const existing = inFlightThumbnails.get(key);
-  if (existing) return existing;
-
-  const promise = doGetSlideThumbnail(pptxPath, slideNum);
-  inFlightThumbnails.set(key, promise);
-  void promise.finally(() => inFlightThumbnails.delete(key));
-  return promise;
-}
-
-async function doGetSlideThumbnail(
-  pptxPath: string,
-  slideNum: number
-): Promise<ThumbnailResult> {
-  if (!Number.isInteger(slideNum) || slideNum < 1) {
-    return { success: false, error: `Invalid slide number: ${slideNum}` };
-  }
-
-  const pdfResult = await convertPptxToPdf(pptxPath);
-  if (!pdfResult.success || !pdfResult.pdfPath) {
-    return { success: false, error: pdfResult.error ?? 'PDF conversion failed.' };
-  }
-
-  // Cache key mirrors the PDF cache key (same basename + hash) so we
-  // invalidate the PNG whenever the PDF is invalidated.
-  const pdfName = path.basename(pdfResult.pdfPath, '.pdf');
-  const pngPath = path.join(CACHE_DIR, `${pdfName}_p${slideNum}.png`);
-
-  if (fs.existsSync(pngPath)) {
-    return { success: true, pngPath };
-  }
-
-  const pdftoppmPath = await resolvePdftoppm();
-  if (!pdftoppmPath) {
-    return {
-      success: false,
-      error: 'pdftoppm not found. Install poppler-utils to enable thumbnails ' +
-        '(macOS: brew install poppler).'
-    };
-  }
-
-  // pdftoppm writes <prefix>-<N>.png (zero-padded width depends on total page
-  // count). Use a unique prefix in CACHE_DIR, then rename whatever it produced
-  // to our canonical filename.
-  const tmpPrefix = path.join(CACHE_DIR, `${pdfName}_thumb_${Date.now()}`);
-  const command = `"${pdftoppmPath}" -png -r 100 -f ${slideNum} -l ${slideNum} "${pdfResult.pdfPath}" "${tmpPrefix}"`;
-  console.log('[PPTX Converter] Generating thumbnail:', command);
-
-  try {
-    await execAsync(command, { windowsHide: true, timeout: 30000 });
-  } catch (e) {
-    const reason = describeExecError(e);
-    return { success: false, error: `pdftoppm failed: ${reason}` };
-  }
-
-  // Find whichever filename pdftoppm actually wrote (zero-padding varies).
-  const dir = path.dirname(tmpPrefix);
-  const prefixName = path.basename(tmpPrefix);
-  const produced = fs.readdirSync(dir).find(f => f.startsWith(prefixName) && f.endsWith('.png'));
-  if (!produced) {
-    return { success: false, error: `pdftoppm produced no output for slide ${slideNum}.` };
-  }
-
-  fs.renameSync(path.join(dir, produced), pngPath);
-  return { success: true, pngPath };
-}
-
 // Module-level cache for the discovered LibreOffice path.
 // undefined = not yet probed; null = probed and confirmed unavailable.
 let resolvedLoPath: string | null | undefined = undefined;
@@ -296,39 +207,6 @@ async function resolveLibreOffice(): Promise<string | null> {
   }
 
   resolvedLoPath = null;
-  return null;
-}
-
-// Module-level cache for the discovered pdftoppm path. macOS GUI apps don't
-// inherit the user's shell PATH, so bare "pdftoppm" misses Homebrew installs.
-// We probe absolute paths first.
-let resolvedPdftoppmPath: string | null | undefined = undefined;
-
-async function resolvePdftoppm(): Promise<string | null> {
-  if (resolvedPdftoppmPath !== undefined) return resolvedPdftoppmPath;
-
-  const candidates = process.platform === 'win32'
-    ? ['pdftoppm.exe', 'pdftoppm']
-    : [
-        '/opt/homebrew/bin/pdftoppm',  // Apple Silicon Homebrew
-        '/usr/local/bin/pdftoppm',     // Intel Homebrew / common Linux
-        '/usr/bin/pdftoppm',           // distro-packaged Linux
-        'pdftoppm'                     // bare PATH fallback
-      ];
-
-  for (const candidate of candidates) {
-    if (path.isAbsolute(candidate) && !fs.existsSync(candidate)) continue;
-    try {
-      await execAsync(`"${candidate}" -v`, { windowsHide: true, timeout: 5000 });
-      console.log(`[PPTX Converter] Found pdftoppm at: ${candidate}`);
-      resolvedPdftoppmPath = candidate;
-      return candidate;
-    } catch {
-      // Try the next candidate quietly.
-    }
-  }
-
-  resolvedPdftoppmPath = null;
   return null;
 }
 

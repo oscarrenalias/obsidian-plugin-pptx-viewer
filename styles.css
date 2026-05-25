@@ -29,8 +29,7 @@
   margin: 0 auto;
 }
 
-/* Iframe fallback (used when Obsidian's built-in PDF view rejects the
-   out-of-vault cache path; Chromium renders the PDF natively). */
+/* Full-tab PptxView iframe (the dedicated PowerPoint view). */
 .pptx-iframe-container {
   padding: 0;
 }
@@ -42,26 +41,17 @@
   background-color: var(--background-primary);
 }
 
-/* Markdown embed card: ![[deck.pptx]] or ![[deck.pptx#slide=N]] */
+/* Inline markdown embed: ![[deck.pptx]] or ![[deck.pptx#slide=N]].
+   Renders a live PDF iframe with a caption row + "Open in tab" link. */
 .pptx-embed-card {
-  display: inline-flex;
+  display: flex;
   flex-direction: column;
-  max-width: 600px;
+  max-width: 800px;
   margin: 0.5em 0;
   border: 1px solid var(--background-modifier-border);
   border-radius: 6px;
   background-color: var(--background-primary);
   overflow: hidden;
-  transition: border-color 0.15s, box-shadow 0.15s;
-}
-
-.pptx-embed-card.pptx-embed-clickable {
-  cursor: pointer;
-}
-
-.pptx-embed-card.pptx-embed-clickable:hover {
-  border-color: var(--interactive-accent);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
 }
 
 .pptx-embed-status {
@@ -71,24 +61,17 @@
   font-size: 13px;
 }
 
-.pptx-embed-thumb {
+.pptx-embed-iframe {
   width: 100%;
-  background-color: var(--background-secondary);
-  line-height: 0;
-}
-
-.pptx-embed-img {
+  height: 450px;
+  border: none;
   display: block;
-  width: 100%;
-  height: auto;
-  max-height: 360px;
-  object-fit: contain;
+  background-color: var(--background-secondary);
 }
 
 .pptx-embed-caption {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
   padding: 8px 12px;
   font-size: 13px;
@@ -110,29 +93,6 @@
   color: var(--text-on-accent);
   font-size: 11px;
   font-weight: 500;
-}
-
-/* Live embed: interactive PDF iframe instead of static thumbnail. */
-.pptx-embed-card-live {
-  max-width: 800px;
-  /* Hover state is unhelpful when the whole interior is an iframe — drop it. */
-}
-
-.pptx-embed-card-live.pptx-embed-clickable {
-  cursor: default;
-}
-
-.pptx-embed-card-live.pptx-embed-clickable:hover {
-  border-color: var(--background-modifier-border);
-  box-shadow: none;
-}
-
-.pptx-embed-live-iframe {
-  width: 100%;
-  height: 450px;
-  border: none;
-  display: block;
-  background-color: var(--background-secondary);
 }
 
 .pptx-embed-open-link {
