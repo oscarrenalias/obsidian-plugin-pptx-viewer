@@ -102,11 +102,11 @@ Enable **PowerPoint Viewer** under *Settings → Community plugins*.
 
 ## Development
 
-### Pre-requisites
+### Pre-requisites
 
 **Node 18+** is required for local development.
 
-### Getting startd
+### Getting started
 
 ```bash
 npm run dev         # esbuild watch mode

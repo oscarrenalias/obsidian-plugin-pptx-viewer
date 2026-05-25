@@ -1,5 +1,5 @@
 {
-  "name": "obsidian-powerpoint-viewer",
+  "name": "obsidian-plugin-pptx-viewer",
   "version": "1.0.1",
   "description": "View PowerPoint (.pptx) files directly inside Obsidian",
   "main": "main.js",
