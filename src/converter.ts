@@ -97,7 +97,37 @@ function getCachedPdf(pptxPath: string, fileHash: string): string | null {
 /**
  * Main conversion function with caching support
  */
-export async function convertPptxToPdf(pptxPath: string): Promise<ConversionResult> {
+// Per-file in-flight dedup: multiple callers asking to convert the same .pptx
+// at the same time share a single Promise, so a markdown note with 5 embeds
+// of one deck triggers exactly one conversion.
+const inFlightConversions = new Map<string, Promise<ConversionResult>>();
+
+// Global LibreOffice serialization. soffice doesn't tolerate concurrent
+// invocations (the second one fails with "source file could not be loaded"
+// because it's competing for the user profile), so we funnel all LO calls
+// through a single FIFO chain.
+let libreOfficeChain: Promise<unknown> = Promise.resolve();
+
+function queueLibreOffice<T>(fn: () => Promise<T>): Promise<T> {
+  const next = libreOfficeChain.then(fn, fn);
+  // Swallow rejections on the chain itself so one failed call doesn't
+  // permanently block subsequent ones. The caller still receives the
+  // original error via `next`.
+  libreOfficeChain = next.catch(() => undefined);
+  return next;
+}
+
+export function convertPptxToPdf(pptxPath: string): Promise<ConversionResult> {
+  const existing = inFlightConversions.get(pptxPath);
+  if (existing) return existing;
+
+  const promise = doConvertPptxToPdf(pptxPath);
+  inFlightConversions.set(pptxPath, promise);
+  void promise.finally(() => inFlightConversions.delete(pptxPath));
+  return promise;
+}
+
+async function doConvertPptxToPdf(pptxPath: string): Promise<ConversionResult> {
   try {
     // Calculate file hash for cache key
     const fileHash = getFileHash(pptxPath);
@@ -124,11 +154,11 @@ export async function convertPptxToPdf(pptxPath: string): Promise<ConversionResu
     // No cache, proceed with conversion
     console.log('[PPTX Converter] No cache found, converting...');
     initCacheDir();
-    
+
     const ext = path.extname(pptxPath);
     const baseName = path.basename(pptxPath, ext);
     const outputPdfPath = path.join(CACHE_DIR, `${baseName}_${fileHash}.pdf`);
-    
+
     const loPath = await resolveLibreOffice();
     if (!loPath) {
       return {
@@ -140,7 +170,9 @@ export async function convertPptxToPdf(pptxPath: string): Promise<ConversionResu
       };
     }
 
-    return await tryLibreOfficeConversion(loPath, pptxPath, CACHE_DIR, baseName, outputPdfPath);
+    return await queueLibreOffice(() =>
+      tryLibreOfficeConversion(loPath, pptxPath, CACHE_DIR, baseName, outputPdfPath)
+    );
   } catch (error: unknown) {
     const errorMessage = error instanceof Error ? error.message : 'Unknown error';
     console.error('[PPTX Converter] Error during conversion:', error);
@@ -157,6 +189,11 @@ export interface ThumbnailResult {
   error?: string;
 }
 
+// Per-(file, slide) thumbnail dedup. pdftoppm itself tolerates concurrent
+// calls (unlike soffice), but if a note has duplicate embeds we still want
+// to avoid spawning duplicate processes.
+const inFlightThumbnails = new Map<string, Promise<ThumbnailResult>>();
+
 /**
  * Render a single slide of the .pptx as a PNG thumbnail. Reuses the existing
  * PDF conversion + cache; the PNG sits next to the cached PDF and shares its
@@ -164,7 +201,21 @@ export interface ThumbnailResult {
  *
  * Requires pdftoppm (poppler-utils): `brew install poppler` on macOS.
  */
-export async function getSlideThumbnail(
+export function getSlideThumbnail(
+  pptxPath: string,
+  slideNum: number
+): Promise<ThumbnailResult> {
+  const key = `${pptxPath}|p${slideNum}`;
+  const existing = inFlightThumbnails.get(key);
+  if (existing) return existing;
+
+  const promise = doGetSlideThumbnail(pptxPath, slideNum);
+  inFlightThumbnails.set(key, promise);
+  void promise.finally(() => inFlightThumbnails.delete(key));
+  return promise;
+}
+
+async function doGetSlideThumbnail(
   pptxPath: string,
   slideNum: number
 ): Promise<ThumbnailResult> {

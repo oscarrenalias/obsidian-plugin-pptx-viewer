@@ -1,4 +1,5 @@
 import { App, FileSystemAdapter, MarkdownPostProcessorContext, TFile } from 'obsidian';
+import * as fs from 'fs';
 import { getSlideThumbnail } from './converter';
 
 /**
@@ -65,10 +66,24 @@ async function renderEmbedCard(
     return;
   }
 
+  // Obsidian's Electron renderer blocks file:// URLs in <img src>. Read the
+  // PNG and serve it as a Blob URL instead — same trick we use for the PDF
+  // iframe. The URL lives as long as the document, which is fine for small
+  // thumbnails; Obsidian frees them when the markdown view re-renders.
   const imgWrapper = host.createDiv({ cls: 'pptx-embed-thumb' });
   const img = imgWrapper.createEl('img', { cls: 'pptx-embed-img' });
-  img.src = `file://${encodeURI(result.pngPath)}`;
-  img.alt = `${file.basename} – slide ${targetSlide}`;
+  try {
+    const pngBytes = fs.readFileSync(result.pngPath);
+    const blob = new Blob([pngBytes], { type: 'image/png' });
+    img.src = URL.createObjectURL(blob);
+    img.alt = `${file.basename} – slide ${targetSlide}`;
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    imgWrapper.remove();
+    renderErrorCard(host, file, slideNum, `Failed to load thumbnail: ${msg}`);
+    attachClickHandler(host, app, file, slideNum, sourcePath);
+    return;
+  }
 
   const caption = host.createDiv({ cls: 'pptx-embed-caption' });
   caption.createSpan({ cls: 'pptx-embed-title', text: file.basename });
