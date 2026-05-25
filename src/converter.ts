@@ -195,25 +195,10 @@ async function tryLibreOfficeConversion(
   baseName: string,
   outputPdfPath: string
 ): Promise<ConversionResult> {
-  // Method 1: print-to-file (better handling of content that extends beyond
-  // slide boundaries; LibreOffice 25.8+ syntax).
-  try {
-    console.log('[PPTX Converter] Trying print-to-file method...');
-    const printCommand = `"${loPath}" --headless --print-to-file --outdir "${cacheDir}" "${pptxPath}"`;
-    const { stderr: printStderr } = await execAsync(printCommand, { windowsHide: true, timeout: 90000 });
-
-    const printOutputPath = path.join(cacheDir, `${baseName}.pdf`);
-    if (fs.existsSync(printOutputPath)) {
-      fs.renameSync(printOutputPath, outputPdfPath);
-      console.log('[PPTX Converter] Print-to-file conversion successful');
-      return { success: true, pdfPath: outputPdfPath, fromCache: false };
-    }
-    console.log('[PPTX Converter] Print-to-file produced no output; stderr:', printStderr || '(empty)');
-  } catch (e) {
-    console.log('[PPTX Converter] Print-to-file threw:', describeExecError(e));
-  }
-
-  // Method 2: convert-to with quality-preserving filter options.
+  // Use --convert-to (not --print-to-file). The print path forces output onto
+  // the system default paper size (A4 portrait), so landscape slides get
+  // rendered sideways. --convert-to uses the slide's own dimensions, giving
+  // us a properly-oriented PDF page per slide.
   const filterData = [
     'ExportNotesPages=false',
     'Quality=100',
