@@ -1,0 +1,85 @@
+name: Release
+
+on:
+  push:
+    paths-ignore:
+      - 'README.md'
+      - 'CLAUDE.md'
+      - 'AGENTS.md'
+      - 'SPEC.md'
+      - 'LICENSE'
+      - 'docs/**'
+      - '.github/**'
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Compute new version
+        id: version
+        run: |
+          current=$(node -p "require('./manifest.json').version")
+          IFS='.' read -r major minor patch <<< "$current"
+          patch=$((patch + 1))
+          new="${major}.${minor}.${patch}"
+          echo "version=${new}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${new}" >> "$GITHUB_OUTPUT"
+
+      - name: Bump manifest.json and package.json
+        run: |
+          node -e "const fs=require('fs'); const m=JSON.parse(fs.readFileSync('manifest.json','utf8')); m.version='${{ steps.version.outputs.version }}'; fs.writeFileSync('manifest.json', JSON.stringify(m,null,2)+'\n');"
+          node -e "const fs=require('fs'); const p=JSON.parse(fs.readFileSync('package.json','utf8')); p.version='${{ steps.version.outputs.version }}'; fs.writeFileSync('package.json', JSON.stringify(p,null,2)+'\n');"
+
+      - name: Build plugin
+        run: npm run build
+
+      - name: Package release zip
+        run: |
+          mkdir -p dist/powerpoint-viewer
+          cp main.js manifest.json styles.css dist/powerpoint-viewer/
+          cd dist
+          zip -r "../powerpoint-viewer-${{ steps.version.outputs.version }}.zip" powerpoint-viewer
+
+      - name: Commit and tag
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add manifest.json package.json
+          git commit -m "chore: release ${{ steps.version.outputs.tag }} [skip ci]"
+          git tag "${{ steps.version.outputs.tag }}"
+          git push origin HEAD "${{ steps.version.outputs.tag }}"
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: PowerPoint Viewer ${{ steps.version.outputs.version }}
+          body: |
+            ## Installation
+
+            Download `powerpoint-viewer-${{ steps.version.outputs.version }}.zip` below and extract it into your vault's plugins folder:
+
+            ```
+            unzip powerpoint-viewer-${{ steps.version.outputs.version }}.zip -d /path/to/vault/.obsidian/plugins/
+            ```
+
+            Then enable **PowerPoint Viewer** under *Settings → Community plugins*.
+
+            **Requires LibreOffice** on the host machine for `.pptx` conversion — see the [README](https://github.com/oscarrenalias/obsidian-plugin-pptx-viewer#requirements).
+          files: powerpoint-viewer-${{ steps.version.outputs.version }}.zip
