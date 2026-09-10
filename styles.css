@@ -130,3 +130,26 @@
   color: var(--text-muted);
   font-size: 11px;
 }
+
+/* File-explorer pill: mark .pptx / .ppt files with a "PowerPoint" badge
+   that survives filename truncation. Hides the default extension tag. */
+.nav-file-title[data-path$=".pptx"] .nav-file-tag,
+.nav-file-title[data-path$=".ppt"] .nav-file-tag {
+  display: none;
+}
+
+.nav-file-title[data-path$=".pptx"]::after,
+.nav-file-title[data-path$=".ppt"]::after {
+  content: "PowerPoint";
+  flex-shrink: 0;
+  margin-left: 6px;
+  padding: 1px 6px;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  line-height: 1.5;
+  border-radius: 3px;
+  background-color: var(--color-orange, #c43e1c);
+  color: var(--text-on-accent, #fff);
+}
